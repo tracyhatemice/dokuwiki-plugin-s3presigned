@@ -1,4 +1,8 @@
 <?php
+
+use dokuwiki\Extension\SyntaxPlugin;
+use dokuwiki\Parsing\Handler;
+
 /**
  * DokuWiki Plugin s3presigned (CloudFront Syntax Component)
  *
@@ -10,52 +14,58 @@
 
 if (!defined('DOKU_INC')) die();
 
-class syntax_plugin_s3presigned_cloudfront extends DokuWiki_Syntax_Plugin {
-
-    public function getType() {
+class syntax_plugin_s3presigned_cloudfront extends SyntaxPlugin
+{
+    public function getType()
+    {
         return 'substition';
     }
 
-    public function getPType() {
+    public function getPType()
+    {
         return 'normal';
     }
 
-    public function getSort() {
+    public function getSort()
+    {
         return 155;
     }
 
-    public function connectTo($mode) {
+    public function connectTo($mode)
+    {
         $this->Lexer->addSpecialPattern('\{\{ ?cf://[^}]+ ?\}\}', $mode, 'plugin_s3presigned_cloudfront');
     }
 
-    public function handle($match, $state, $pos, Doku_Handler $handler) {
+    public function handle($match, $state, $pos, Handler $handler)
+    {
         $helper = $this->loadHelper('s3presigned');
         $content = substr($match, 2, -2); // Remove {{ and }}
         $parsed = $helper->parseContent($content, 5); // 5 = strlen('cf://')
         if ($parsed === false) return false;
 
-        return array(
+        return [
             'domain' => $parsed['first'],
             'path'   => $parsed['path'],
             'title'  => $parsed['title'],
             'align'  => $parsed['align'],
             'params' => $parsed['params']
-        );
+        ];
     }
 
-    public function render($mode, Doku_Renderer $renderer, $data) {
+    public function render($mode, Doku_Renderer $renderer, $data)
+    {
         if ($data === false) return false;
 
         // Store cookie entries in page metadata (runs at page save time)
         if ($mode == 'metadata') {
             if ($data['params']['cookies']) {
                 if (!isset($renderer->meta['plugin_s3presigned_cf_cookies'])) {
-                    $renderer->meta['plugin_s3presigned_cf_cookies'] = array();
+                    $renderer->meta['plugin_s3presigned_cf_cookies'] = [];
                 }
-                $renderer->meta['plugin_s3presigned_cf_cookies'][] = array(
+                $renderer->meta['plugin_s3presigned_cf_cookies'][] = [
                     'domain' => $data['domain'],
                     'path'   => $data['path']
-                );
+                ];
             }
             return true;
         }

@@ -1,4 +1,5 @@
 <?php
+
 /**
  * DokuWiki Plugin s3presigned (Action Component)
  *

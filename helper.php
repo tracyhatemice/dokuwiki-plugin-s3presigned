@@ -1,4 +1,5 @@
 <?php
+
 /**
  * DokuWiki Plugin s3presigned (Helper Component)
  *
@@ -8,14 +9,15 @@
  * @author  tracyhatemice
  */
 
+use dokuwiki\Extension\Plugin;
 use dokuwiki\Logger;
 use dokuwiki\plugin\s3presigned\CloudFrontSigner;
 use dokuwiki\plugin\s3presigned\S3Signer;
 
 if (!defined('DOKU_INC')) die();
 
-class helper_plugin_s3presigned extends DokuWiki_Plugin {
-
+class helper_plugin_s3presigned extends Plugin
+{
     /** Option keys accepted by signS3Url() */
     protected const S3_OPTIONS = ['region', 'access_key', 'secret_key', 'expires'];
 
@@ -322,7 +324,7 @@ class helper_plugin_s3presigned extends DokuWiki_Plugin {
         }
 
         $compareHost = $caseInsensitiveHost ? strtolower($host) : $host;
-        $entries = array_filter(array_map('trim', explode(',', $raw)), 'strlen');
+        $entries = array_filter(array_map(trim(...), explode(',', $raw)), strlen(...));
         foreach ($entries as $entry) {
             $slashPos = strpos($entry, '/');
             if ($slashPos === false) {
@@ -431,7 +433,8 @@ class helper_plugin_s3presigned extends DokuWiki_Plugin {
      * Parse DokuWiki-style image parameters
      * Supports: ?50, ?50x100, ?nolink, ?direct, ?linkonly, ?cookies, etc.
      */
-    public function parseParams($paramStr) {
+    public function parseParams($paramStr)
+    {
         $params = $this->defaultParams();
 
         $parts = explode('&', $paramStr);
@@ -461,8 +464,9 @@ class helper_plugin_s3presigned extends DokuWiki_Plugin {
     /**
      * Return default parameter array
      */
-    public function defaultParams() {
-        return array(
+    public function defaultParams()
+    {
+        return [
             'width'    => null,
             'height'   => null,
             'nolink'   => false,
@@ -470,34 +474,38 @@ class helper_plugin_s3presigned extends DokuWiki_Plugin {
             'linkonly' => false,
             'cookies'  => false,
             'cache'    => null
-        );
+        ];
     }
 
     /**
      * Check if file is an image based on extension
      */
-    public function isImage($filename) {
+    public function isImage($filename)
+    {
         $ext = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
-        return in_array($ext, array('png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico'));
+        return in_array($ext, ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico'], true);
     }
 
     /**
      * Parse alignment from the raw match content (between {{ and }})
      */
-    public function parseAlignment($content, $pipePos) {
-        $hasLeftSpace = (substr($content, 0, 1) === ' ');
+    public function parseAlignment($content, $pipePos)
+    {
+        $hasLeftSpace = (str_starts_with($content, ' '));
 
         if ($pipePos !== false) {
             $hasRightSpace = (substr($content, $pipePos - 1, 1) === ' ');
         } else {
-            $hasRightSpace = (substr($content, -1) === ' ');
+            $hasRightSpace = (str_ends_with($content, ' '));
         }
-
         if ($hasLeftSpace && $hasRightSpace) {
             return 'center';
-        } elseif ($hasLeftSpace) {
+        }
+        if ($hasLeftSpace) {
             return 'right';
-        } elseif ($hasRightSpace) {
+        }
+
+        if ($hasRightSpace) {
             return 'left';
         }
         return 'none';
@@ -510,7 +518,8 @@ class helper_plugin_s3presigned extends DokuWiki_Plugin {
      * @param int $prefixLen Length of prefix to strip (5 for s3://, 5 for cf://)
      * @return array|false Parsed data or false on failure
      */
-    public function parseContent($rawContent, $prefixLen) {
+    public function parseContent($rawContent, $prefixLen)
+    {
         $pipePos = strpos($rawContent, '|');
         $align = $this->parseAlignment($rawContent, $pipePos);
 
@@ -543,19 +552,20 @@ class helper_plugin_s3presigned extends DokuWiki_Plugin {
         $first = trim(substr($content, 0, $slashPos));
         $path = trim(substr($content, $slashPos + 1));
 
-        return array(
+        return [
             'first'  => $first,
             'path'   => $path,
             'title'  => $title,
             'align'  => $align,
             'params' => $params
-        );
+        ];
     }
 
     /**
      * Render output: linkonly, image, or download link
      */
-    public function renderOutput($renderer, $url, $filename, $title, $align, $params) {
+    public function renderOutput($renderer, $url, $filename, $title, $align, $params)
+    {
         $displayTitle = $title ?: $filename;
 
         if ($params['linkonly']) {
@@ -573,7 +583,8 @@ class helper_plugin_s3presigned extends DokuWiki_Plugin {
     /**
      * Render a download link
      */
-    public function renderLink($renderer, $url, $title) {
+    public function renderLink($renderer, $url, $title)
+    {
         $renderer->doc .= '<a href="' . hsc($url) . '" class="s3-download" target="_blank" rel="noopener noreferrer">';
         $renderer->doc .= hsc($title);
         $renderer->doc .= '</a>';
@@ -582,7 +593,8 @@ class helper_plugin_s3presigned extends DokuWiki_Plugin {
     /**
      * Render an image with alignment and sizing options
      */
-    public function renderImage($renderer, $url, $alt, $align, $params) {
+    public function renderImage($renderer, $url, $alt, $align, $params)
+    {
         $imgClass = 'media';
         if ($align === 'center') {
             $imgClass = 'mediacenter';
@@ -592,12 +604,12 @@ class helper_plugin_s3presigned extends DokuWiki_Plugin {
             $imgClass = 'mediaright';
         }
 
-        $imgAttrs = array(
+        $imgAttrs = [
             'src' => $url,
             'alt' => $alt,
             'class' => $imgClass,
             'loading' => 'lazy',
-        );
+        ];
 
         if ($params['width']) {
             $imgAttrs['width'] = $params['width'];

@@ -1,4 +1,8 @@
 <?php
+
+use dokuwiki\Extension\SyntaxPlugin;
+use dokuwiki\Parsing\Handler;
+
 /**
  * DokuWiki Plugin s3presigned (Syntax Component)
  *
@@ -9,43 +13,49 @@
 // must be run within Dokuwiki
 if (!defined('DOKU_INC')) die();
 
-class syntax_plugin_s3presigned extends DokuWiki_Syntax_Plugin {
-
-    public function getType() {
+class syntax_plugin_s3presigned extends SyntaxPlugin
+{
+    public function getType()
+    {
         return 'substition';
     }
 
-    public function getPType() {
+    public function getPType()
+    {
         return 'normal';
     }
 
-    public function getSort() {
+    public function getSort()
+    {
         return 155;
     }
 
-    public function connectTo($mode) {
+    public function connectTo($mode)
+    {
         // Match {{s3://bucket_name/path/to/file}} with optional title and parameters
         // Supports: {{ s3://... }}, {{s3://...|title}}, {{s3://...?params|title}}
         // The [^}]+ allows everything except }, and we handle spaces for alignment
         $this->Lexer->addSpecialPattern('\{\{ ?s3://[^}]+ ?\}\}', $mode, 'plugin_s3presigned');
     }
 
-    public function handle($match, $state, $pos, Doku_Handler $handler) {
+    public function handle($match, $state, $pos, Handler $handler)
+    {
         $helper = $this->loadHelper('s3presigned');
         $content = substr($match, 2, -2); // Remove {{ and }}
         $parsed = $helper->parseContent($content, 5); // 5 = strlen('s3://')
         if ($parsed === false) return false;
 
-        return array(
+        return [
             'bucket' => $parsed['first'],
             'object' => $parsed['path'],
             'title'  => $parsed['title'],
             'align'  => $parsed['align'],
             'params' => $parsed['params']
-        );
+        ];
     }
 
-    public function render($mode, Doku_Renderer $renderer, $data) {
+    public function render($mode, Doku_Renderer $renderer, $data)
+    {
         if ($mode != 'xhtml') return false;
         if ($data === false) return false;
 
