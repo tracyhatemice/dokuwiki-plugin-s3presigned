@@ -14,8 +14,6 @@ use dokuwiki\Logger;
 use dokuwiki\plugin\s3presigned\CloudFrontSigner;
 use dokuwiki\plugin\s3presigned\S3Signer;
 
-if (!defined('DOKU_INC')) die();
-
 class helper_plugin_s3presigned extends Plugin
 {
     /** Option keys accepted by signS3Url() */

@@ -1,8 +1,5 @@
 <?php
 
-use dokuwiki\Extension\SyntaxPlugin;
-use dokuwiki\Parsing\Handler;
-
 /**
  * DokuWiki Plugin s3presigned (Syntax Component)
  *
@@ -10,8 +7,8 @@ use dokuwiki\Parsing\Handler;
  * @author  tracyhatemice
  */
 
-// must be run within Dokuwiki
-if (!defined('DOKU_INC')) die();
+use dokuwiki\Extension\SyntaxPlugin;
+use dokuwiki\Parsing\Handler;
 
 class syntax_plugin_s3presigned extends SyntaxPlugin
 {

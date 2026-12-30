@@ -1,8 +1,5 @@
 <?php
 
-use dokuwiki\Extension\SyntaxPlugin;
-use dokuwiki\Parsing\Handler;
-
 /**
  * DokuWiki Plugin s3presigned (CloudFront Syntax Component)
  *
@@ -12,7 +9,8 @@ use dokuwiki\Parsing\Handler;
  * @author  tracyhatemice
  */
 
-if (!defined('DOKU_INC')) die();
+use dokuwiki\Extension\SyntaxPlugin;
+use dokuwiki\Parsing\Handler;
 
 class syntax_plugin_s3presigned_cloudfront extends SyntaxPlugin
 {

@@ -15,8 +15,6 @@ use dokuwiki\Extension\EventHandler;
 use dokuwiki\Logger;
 use dokuwiki\plugin\s3presigned\CloudFrontSigner;
 
-if (!defined('DOKU_INC')) die();
-
 class action_plugin_s3presigned extends ActionPlugin
 {
     public function register(EventHandler $controller)
