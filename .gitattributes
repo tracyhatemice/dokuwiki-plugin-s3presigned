@@ -1,0 +1,8 @@
+/.gitattributes export-ignore
+/.github export-ignore
+/.gitignore export-ignore
+/.superpowers export-ignore
+/_test export-ignore
+/docker export-ignore
+/docker-compose.yml export-ignore
+/docs export-ignore

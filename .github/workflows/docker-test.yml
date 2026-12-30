@@ -1,0 +1,80 @@
+name: Docker Integration Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docker-test:
+    name: Docker Compose PHPUnit & Wiki Smoke
+    runs-on: ubuntu-latest
+
+    env:
+      DOKUWIKI_PATH: ${{ runner.temp }}/dokuwiki
+
+    steps:
+      - name: Checkout s3presigned plugin
+        uses: actions/checkout@v5
+
+      - name: Checkout DokuWiki (tracyhatemice/dokuwiki@mod/authldap)
+        uses: actions/checkout@v5
+        with:
+          repository: tracyhatemice/dokuwiki
+          ref: mod/authldap
+          path: _dokuwiki_checkout
+          fetch-depth: 1
+
+      - name: Move DokuWiki checkout outside plugin tree
+        run: mv _dokuwiki_checkout "$DOKUWIKI_PATH"
+
+      - name: Install DokuWiki test dependencies
+        run: |
+          docker run --rm --init -u "$(id -u):$(id -g)" \
+            -e COMPOSER_HOME=/tmp/composer \
+            -v "$DOKUWIKI_PATH:/dokuwiki" \
+            -w /dokuwiki/_test \
+            composer:2 install --no-progress --no-interaction --prefer-dist --optimize-autoloader --no-scripts
+
+      - name: Run PHPUnit inside Docker test container
+        run: |
+          UID=$(id -u) GID=$(id -g) docker compose run --rm test --verbose
+
+      - name: Start Docker wiki container and verify smoke health
+        run: |
+          docker compose up -d wiki
+          for i in $(seq 1 30); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8080/doku.php; then
+              break
+            fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8080/doku.php | grep -qi "s3presigned dev"
+          docker compose exec -T wiki php -r "
+            define('DOKU_INC', '/var/www/html/');
+            require_once DOKU_INC . 'inc/init.php';
+            if (!plugin_load('helper', 's3presigned')) {
+              fwrite(STDERR, 'Failed to load s3presigned helper\n');
+              exit(1);
+            }
+            if (!plugin_load('syntax', 's3presigned') || !plugin_load('syntax', 's3presigned_cloudfront')) {
+              fwrite(STDERR, 'Failed to load s3presigned syntax plugins\n');
+              exit(1);
+            }
+            if (!plugin_load('action', 's3presigned')) {
+              fwrite(STDERR, 'Failed to load s3presigned action plugin\n');
+              exit(1);
+            }
+            echo 's3presigned loaded cleanly in Apache wiki container' . PHP_EOL;
+          "
+
+      - name: Dump Docker wiki logs on failure
+        if: failure()
+        run: docker compose logs wiki || true
+
+      - name: Tear down Docker services
+        if: always()
+        run: docker compose down -v

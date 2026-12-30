@@ -14,31 +14,31 @@ A DokuWiki plugin that allows embedding S3 and CloudFront files/images using sig
 
 ## Installation
 
-This repository mirrors the DokuWiki tree, so the plugin can be copied straight
-across:
+Install via the DokuWiki Extension Manager using this repository's archive URL,
+or copy/clone the repository into your wiki's `lib/plugins/s3presigned/`
+directory:
 
-1. Copy `lib/plugins/s3presigned/` from this repository into your wiki's
-   `lib/plugins/` directory.
-2. The installed structure should be:
-   ```
-   lib/plugins/s3presigned/
-   ├── syntax.php
-   ├── syntax/
-   │   └── cloudfront.php
-   ├── helper.php
-   ├── action.php
-   ├── S3Signer.php
-   ├── CloudFrontSigner.php
-   ├── plugin.info.txt
-   ├── .htaccess
-   └── conf/
-       ├── default.php
-       └── metadata.php
-   ```
-   The directory name must stay `s3presigned`: DokuWiki matches it against
-   `base` in `plugin.info.txt` and refuses to load the plugin otherwise. The
-   repository also carries `lib/plugins/s3presigned/_test/`, which is only
-   needed to run the test suite and can be left out of an installation.
+```
+lib/plugins/s3presigned/
+├── syntax.php
+├── syntax/
+│   └── cloudfront.php
+├── helper.php
+├── action.php
+├── S3Signer.php
+├── CloudFrontSigner.php
+├── plugin.info.txt
+├── .htaccess
+└── conf/
+    ├── default.php
+    └── metadata.php
+```
+
+The directory name must stay `s3presigned`: DokuWiki matches it against
+`base` in `plugin.info.txt` and refuses to load the plugin otherwise. The
+repository also carries `_test/`, `docker/`, `docker-compose.yml`, and `docs/`,
+which are excluded from release archives via `.gitattributes` and are not needed
+in a production installation.
 
 ## Configuration
 
@@ -317,10 +317,9 @@ needs a DokuWiki fork on disk:
   root, where `docker-compose.yml` lives. Set `DOKUWIKI_PATH` to point
   elsewhere instead.
 
-Plugin code lives under `lib/plugins/s3presigned/`, mirroring where DokuWiki
-loads it from; `README.md`, `docs/`, `docker/` and `docker-compose.yml` stay at
-the repository root and are not part of an installation. The test service
-bind-mounts only the plugin directory into the wiki.
+Plugin code lives at the repository root following the standard DokuWiki
+plugin layout, with unit tests under `_test/`. The Docker services bind-mount
+the repository root read-only into `lib/plugins/s3presigned/`.
 
 Run the suite:
 

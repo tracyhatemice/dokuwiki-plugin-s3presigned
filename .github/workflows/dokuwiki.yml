@@ -1,0 +1,18 @@
+name: DokuWiki Default Tasks
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '31 7 12 * *'
+
+# As recommended by https://github.com/dokuwiki/github-action#permissions: the default
+# token is read-only, and GitHub refuses to start the run when a called workflow (the
+# autofix job wants contents and pull-requests write) asks for more than the caller
+# grants. Each job still only gets what its own workflow declares.
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  all:
+    uses: dokuwiki/github-action/.github/workflows/all.yml@main

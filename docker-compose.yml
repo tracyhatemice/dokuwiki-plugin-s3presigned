@@ -29,11 +29,12 @@ services:
     entrypoint:
       - vendor/bin/phpunit
       - --do-not-cache-result
+      - --stderr
       - --group
       - plugin_s3presigned
     volumes:
       - ${DOKUWIKI_PATH:-../../dokuwiki}:/dokuwiki
-      - ./lib/plugins/s3presigned:/dokuwiki/lib/plugins/s3presigned
+      - .:/dokuwiki/lib/plugins/s3presigned:ro
 
   wiki:
     build: ./docker
@@ -45,7 +46,7 @@ services:
     volumes:
       - ${DOKUWIKI_PATH:-../../dokuwiki}:/dokuwiki-src:ro
       - wiki-root:/var/www/html
-      - ./lib/plugins/s3presigned:/var/www/html/lib/plugins/s3presigned
+      - .:/var/www/html/lib/plugins/s3presigned:ro
 
 volumes:
   wiki-root:
