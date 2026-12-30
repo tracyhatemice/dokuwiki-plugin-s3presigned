@@ -324,7 +324,7 @@ the repository root read-only into `lib/plugins/s3presigned/`.
 Run the suite:
 
 ```sh
-UID=$(id -u) GID=$(id -g) docker compose run --rm test
+env UID="$(id -u)" GID="$(id -g)" docker compose run --rm test
 ```
 
 `UID` and `GID` are exported explicitly so the test container writes files
@@ -334,7 +334,7 @@ and falls back silently — see the comment in `docker-compose.yml`).
 Narrow the run to matching tests by appending `--filter`:
 
 ```sh
-UID=$(id -u) GID=$(id -g) docker compose run --rm test --filter SomeTest
+env UID="$(id -u)" GID="$(id -g)" docker compose run --rm test --filter SomeTest
 ```
 
 For a browsable wiki with the plugin installed, bound to the loopback

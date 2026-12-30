@@ -41,7 +41,7 @@ jobs:
 
       - name: Run PHPUnit inside Docker test container
         run: |
-          UID=$(id -u) GID=$(id -g) docker compose run --rm test --verbose
+          env "UID=$(id -u)" "GID=$(id -g)" docker compose run --rm test --verbose
 
       - name: Start Docker wiki container and verify smoke health
         run: |
