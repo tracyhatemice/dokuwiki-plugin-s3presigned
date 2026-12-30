@@ -19,6 +19,9 @@ use RuntimeException;
  */
 class S3Signer
 {
+    public const MIN_EXPIRES = 1;
+    public const MAX_EXPIRES = 604800;
+
     protected $region;
     protected $accessKey;
     protected $secretKey;
@@ -27,6 +30,12 @@ class S3Signer
     {
         if ($region === '' || $accessKey === '' || $secretKey === '') {
             throw new RuntimeException('AWS credentials not configured');
+        }
+        if (preg_match('/^[a-z0-9-]+\z/', $region) !== 1) {
+            throw new RuntimeException('Invalid AWS region');
+        }
+        if (preg_match('/[\x00-\x1F\x7F]/', $accessKey) === 1) {
+            throw new RuntimeException('Invalid AWS access key');
         }
 
         $this->region = $region;
@@ -42,6 +51,22 @@ class S3Signer
      */
     public function presign(string $bucket, string $objectKey, int $expires, ?int $now = null): string
     {
+        if (
+            preg_match('/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]\z/', $bucket) !== 1
+            || str_contains($bucket, '..')
+        ) {
+            throw new RuntimeException('Invalid S3 bucket name');
+        }
+        if (preg_match('/[\x00-\x1F\x7F]/', $objectKey) === 1 || ltrim($objectKey, '/') === '') {
+            throw new RuntimeException('Invalid S3 object key');
+        }
+        if ($expires < self::MIN_EXPIRES || $expires > self::MAX_EXPIRES) {
+            throw new RuntimeException(
+                'S3 presigned URL expiration must be between '
+                . self::MIN_EXPIRES . ' and ' . self::MAX_EXPIRES . ' seconds'
+            );
+        }
+
         if ($now === null) $now = time();
 
         $datetime = gmdate('Ymd\THis\Z', $now);

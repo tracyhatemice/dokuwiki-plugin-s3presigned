@@ -32,6 +32,9 @@ class CloudFrontSigner
         if ($keyPairId === '') {
             throw new RuntimeException('CloudFront Key Pair ID not configured');
         }
+        if (preg_match('/^[A-Za-z0-9_-]+\z/', $keyPairId) !== 1) {
+            throw new RuntimeException('Invalid CloudFront Key Pair ID');
+        }
         if ($privateKeyPem === '') {
             throw new RuntimeException('CloudFront private key not configured (set file path or paste PEM)');
         }
@@ -46,15 +49,43 @@ class CloudFrontSigner
     }
 
     /**
+     * Validate a CloudFront distribution domain (strict RFC 1123 FQDN, no wildcards or control chars).
+     *
+     * @throws RuntimeException
+     */
+    public static function validateDomain(string $domain): void
+    {
+        if (
+            preg_match('/^(?=.{1,253}\z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\z/i', $domain) !== 1
+        ) {
+            throw new RuntimeException('Invalid CloudFront domain');
+        }
+    }
+
+    /**
      * Sign one exact URL with a canned policy.
      *
      * @param int $expiresAt absolute unix timestamp; CloudFront's Expires is a deadline
      */
     public function signUrl(string $domain, string $path, int $expiresAt): string
     {
+        if ($expiresAt <= 0) {
+            throw new RuntimeException('Invalid CloudFront expiration timestamp');
+        }
+
         $url = self::url($domain, $path);
 
-        $policy = '{"Statement":[{"Resource":"' . $url . '","Condition":{"DateLessThan":{"AWS:EpochTime":' . $expiresAt . '}}}]}';
+        $policy = json_encode(
+            [
+                'Statement' => [[
+                    'Resource' => $url,
+                    'Condition' => [
+                        'DateLessThan' => ['AWS:EpochTime' => $expiresAt],
+                    ],
+                ]],
+            ],
+            JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR
+        );
         $signature = $this->sign($policy);
 
         return $url
@@ -76,16 +107,35 @@ class CloudFrontSigner
      */
     public function cookiePolicy(string $domain, string $resource, int $expiresAt): array
     {
-        $resourceUrl = "https://{$domain}/{$resource}";
+        self::validateDomain($domain);
+        if ($expiresAt <= 0) {
+            throw new RuntimeException('Invalid CloudFront expiration timestamp');
+        }
+        if (preg_match('/[\x00-\x1F\x7F]/', $resource) === 1) {
+            throw new RuntimeException('Invalid CloudFront resource path');
+        }
+        $normalized = ltrim($resource, '/');
+        if (
+            $normalized === ''
+            || trim($normalized) !== $normalized
+            || preg_match('#^(?:\.\.?/)*[*?]#', $normalized) === 1
+        ) {
+            throw new RuntimeException('CloudFront cookie resource must specify a non-wildcard path prefix');
+        }
 
-        $policy = json_encode([
-            'Statement' => [[
-                'Resource' => $resourceUrl,
-                'Condition' => [
-                    'DateLessThan' => ['AWS:EpochTime' => $expiresAt],
-                ],
-            ]],
-        ]);
+        $resourceUrl = "https://{$domain}/{$normalized}";
+
+        $policy = json_encode(
+            [
+                'Statement' => [[
+                    'Resource' => $resourceUrl,
+                    'Condition' => [
+                        'DateLessThan' => ['AWS:EpochTime' => $expiresAt],
+                    ],
+                ]],
+            ],
+            JSON_THROW_ON_ERROR
+        );
 
         $signature = $this->sign($policy);
 
@@ -102,6 +152,11 @@ class CloudFrontSigner
      */
     public static function url(string $domain, string $path): string
     {
+        self::validateDomain($domain);
+        if (preg_match('/[\x00-\x1F\x7F]/', $path) === 1 || ltrim($path, '/') === '') {
+            throw new RuntimeException('Invalid CloudFront path');
+        }
+
         return "https://{$domain}/" . ltrim(self::encodePath($path), '/');
     }
 

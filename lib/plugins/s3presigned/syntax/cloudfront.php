@@ -62,24 +62,29 @@ class syntax_plugin_s3presigned_cloudfront extends DokuWiki_Syntax_Plugin {
 
         if ($mode != 'xhtml') return false;
 
-        // Disable caching since signed URLs expire
-        $renderer->info['cache'] = false;
-
         $helper = $this->loadHelper('s3presigned');
         $filename = basename($data['path']);
 
-        // If cookies mode, render unsigned URL (action plugin sets cookies)
+        // If cookies mode, render static unsigned URL (action plugin sets per-request
+        // cookies on ACTION_HEADERS_SEND, so the rendered page XHTML stays cacheable).
         if ($data['params']['cookies']) {
-            $url = $helper->cloudFrontUrl($data['domain'], $data['path']);
-            $helper->renderOutput($renderer, $url, $filename, $data['title'], $data['align'], $data['params']);
+            try {
+                $url = $helper->cloudFrontUrl($data['domain'], $data['path']);
+                $helper->renderOutput($renderer, $url, $filename, $data['title'], $data['align'], $data['params']);
+            } catch (\Throwable $e) {
+                $renderer->doc .= '<span class="s3-error">Error: ' . hsc($helper->formatSyntaxError($e)) . '</span>';
+            }
             return true;
         }
+
+        // Disable caching only when embedding per-request expiring signed URLs
+        $renderer->info['cache'] = false;
 
         try {
             $url = $helper->signCloudFrontUrl($data['domain'], $data['path']);
             $helper->renderOutput($renderer, $url, $filename, $data['title'], $data['align'], $data['params']);
-        } catch (Exception $e) {
-            $renderer->doc .= '<span class="s3-error">Error: ' . hsc($e->getMessage()) . '</span>';
+        } catch (\Throwable $e) {
+            $renderer->doc .= '<span class="s3-error">Error: ' . hsc($helper->formatSyntaxError($e)) . '</span>';
         }
 
         return true;

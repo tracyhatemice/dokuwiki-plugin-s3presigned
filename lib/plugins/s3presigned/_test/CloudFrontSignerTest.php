@@ -247,4 +247,106 @@ class CloudFrontSignerTest extends TestCase
 
         new CloudFrontSigner(self::KEY_PAIR_ID, '-----BEGIN PRIVATE KEY----- nonsense -----END PRIVATE KEY-----');
     }
+
+    public function provideInvalidDomains()
+    {
+        return [
+            'json policy injection' => ['cdn.example.com","Condition":{},"x":"'],
+            'wildcard host' => ['*.example.com'],
+            'star only' => ['*'],
+            'backslash authority hijack' => ['evil.com\\cdn.example.com'],
+            'slash' => ['cdn.example.com/evil'],
+            'query char' => ['cdn.example.com?x=1'],
+            'crlf' => ["cdn.example.com\r\nx:1"],
+            'trailing newline' => ["cdn.example.com\n"],
+            'single label' => ['localhost'],
+        ];
+    }
+
+    /**
+     * @dataProvider provideInvalidDomains
+     */
+    public function testInvalidDomainThrowsInSignUrlCookiePolicyAndUrl($domain)
+    {
+        $signer = $this->signer();
+
+        $threwSign = false;
+        try {
+            $signer->signUrl($domain, 'a.jpg', self::EXPIRES_AT);
+        } catch (RuntimeException $e) {
+            $threwSign = true;
+        }
+        $this->assertTrue($threwSign, "signUrl must reject domain: {$domain}");
+
+        $threwCookie = false;
+        try {
+            $signer->cookiePolicy($domain, 'videos/*', self::EXPIRES_AT);
+        } catch (RuntimeException $e) {
+            $threwCookie = true;
+        }
+        $this->assertTrue($threwCookie, "cookiePolicy must reject domain: {$domain}");
+
+        $threwUrl = false;
+        try {
+            CloudFrontSigner::url($domain, 'a.jpg');
+        } catch (RuntimeException $e) {
+            $threwUrl = true;
+        }
+        $this->assertTrue($threwUrl, "url() must reject domain: {$domain}");
+    }
+
+    public function provideInvalidCookieResources()
+    {
+        return [
+            'empty' => [''],
+            'root slash' => ['/'],
+            'bare wildcard' => ['*'],
+            'root slash wildcard' => ['/*'],
+            'leading space wildcard' => [' *'],
+            'dot-slash wildcard' => ['./*'],
+            'dotdot-slash wildcard' => ['../*'],
+            'crlf' => ["videos/*\r\nx"],
+        ];
+    }
+
+    /**
+     * @dataProvider provideInvalidCookieResources
+     */
+    public function testInvalidCookieResourceThrows($resource)
+    {
+        $this->expectException(RuntimeException::class);
+
+        $this->signer()->cookiePolicy('cdn.example.com', $resource, self::EXPIRES_AT);
+    }
+
+    public function testCookiePolicyStripsLeadingSlashToPreventDoubleSlash()
+    {
+        $cookies = $this->signer()->cookiePolicy('cdn.example.com', '/videos/*', self::EXPIRES_AT);
+        $policy = json_decode($this->decode($cookies['CloudFront-Policy']), true);
+
+        $this->assertSame('https://cdn.example.com/videos/*', $policy['Statement'][0]['Resource']);
+    }
+
+    public function testSignUrlRejectsEmptyPathAndNonPositiveExpiry()
+    {
+        $signer = $this->signer();
+
+        $threwPath = false;
+        try {
+            $signer->signUrl('cdn.example.com', '/', self::EXPIRES_AT);
+        } catch (RuntimeException $e) {
+            $threwPath = true;
+        }
+        $this->assertTrue($threwPath, 'signUrl must reject empty/root-only path');
+
+        $this->expectException(RuntimeException::class);
+        $signer->signUrl('cdn.example.com', 'a.jpg', 0);
+    }
+
+    public function testKeyPairIdWithTrailingNewlineThrows()
+    {
+        $this->expectException(RuntimeException::class);
+
+        new CloudFrontSigner(self::KEY_PAIR_ID . "\n", $this->pem);
+    }
 }

@@ -8,6 +8,7 @@
  * @author  tracyhatemice
  */
 
+use dokuwiki\Logger;
 use dokuwiki\plugin\s3presigned\CloudFrontSigner;
 use dokuwiki\plugin\s3presigned\S3Signer;
 
@@ -27,6 +28,18 @@ class helper_plugin_s3presigned extends DokuWiki_Plugin {
     /** Mirrors the url_expiration/cf_url_expiration defaults in conf/default.php */
     protected const DEFAULT_EXPIRES = 3600;
 
+    /** AWS SigV4 hard maximum presigned URL duration (7 days) */
+    public const MAX_S3_EXPIRES = 604800;
+
+    /** Maximum CloudFront signed URL/cookie duration (365 days) */
+    public const MAX_CF_EXPIRES = 31536000;
+
+    /** Valid SameSite cookie attribute values */
+    protected const ALLOWED_SAMESITE = ['Lax', 'Strict', 'None'];
+
+    /** @var array<string, CloudFrontSigner> Per-request memoized CloudFront signers */
+    protected $cfSignerCache = [];
+
     /**
      * Generate an AWS Signature V4 presigned GET URL for an S3 object.
      *
@@ -41,6 +54,7 @@ class helper_plugin_s3presigned extends DokuWiki_Plugin {
     public function signS3Url($bucket, $objectKey, array $opts = [])
     {
         $this->rejectUnknownOptions($opts, self::S3_OPTIONS, 'signS3Url');
+        $this->assertS3Allowed((string)$bucket, (string)$objectKey);
 
         $signer = new S3Signer(
             (string)($opts['region'] ?? $this->getConf('aws_region')),
@@ -48,7 +62,11 @@ class helper_plugin_s3presigned extends DokuWiki_Plugin {
             (string)($opts['secret_key'] ?? $this->getConf('aws_secret_key'))
         );
 
-        return $signer->presign($bucket, $objectKey, $this->resolveExpires($opts, 'url_expiration'));
+        return $signer->presign(
+            (string)$bucket,
+            (string)$objectKey,
+            $this->resolveExpires($opts, 'url_expiration', self::MAX_S3_EXPIRES)
+        );
     }
 
     /**
@@ -60,10 +78,11 @@ class helper_plugin_s3presigned extends DokuWiki_Plugin {
     public function signCloudFrontUrl($domain, $path, array $opts = [])
     {
         $this->rejectUnknownOptions($opts, self::CF_OPTIONS, 'signCloudFrontUrl');
+        $this->assertCloudFrontAllowed((string)$domain, (string)$path);
 
-        $expiresAt = time() + $this->resolveExpires($opts, 'cf_url_expiration');
+        $expiresAt = time() + $this->resolveExpires($opts, 'cf_url_expiration', self::MAX_CF_EXPIRES);
 
-        return $this->cloudFrontSigner($opts)->signUrl($domain, $path, $expiresAt);
+        return $this->cloudFrontSigner($opts)->signUrl((string)$domain, (string)$path, $expiresAt);
     }
 
     /**
@@ -75,7 +94,9 @@ class helper_plugin_s3presigned extends DokuWiki_Plugin {
      */
     public function cloudFrontUrl($domain, $path)
     {
-        return CloudFrontSigner::url($domain, $path);
+        $this->assertCloudFrontAllowed((string)$domain, (string)$path);
+
+        return CloudFrontSigner::url((string)$domain, (string)$path);
     }
 
     /**
@@ -96,16 +117,18 @@ class helper_plugin_s3presigned extends DokuWiki_Plugin {
             array_merge(self::CF_OPTIONS, self::CF_COOKIE_OPTIONS),
             'getCloudFrontCookies'
         );
+        $this->assertCloudFrontAllowed((string)$domain, (string)$resource);
 
-        $expiresAt = time() + $this->resolveExpires($opts, 'cf_url_expiration');
-        $cookies = $this->cloudFrontSigner($opts)->cookiePolicy($domain, $resource, $expiresAt);
+        $sameSite = $this->resolveSameSite($opts);
+        $expiresAt = time() + $this->resolveExpires($opts, 'cf_url_expiration', self::MAX_CF_EXPIRES);
+        $cookies = $this->cloudFrontSigner($opts)->cookiePolicy((string)$domain, (string)$resource, $expiresAt);
 
         $options = [
             'expires'  => $expiresAt,
             'path'     => (string)($opts['cookie_path'] ?? $this->getConf('cf_cookie_path')) ?: '/',
             'secure'   => (bool)($opts['secure'] ?? true),
             'httponly' => (bool)($opts['httponly'] ?? true),
-            'samesite' => (string)($opts['samesite'] ?? 'None'),
+            'samesite' => $sameSite,
         ];
 
         $cookieDomain = (string)($opts['cookie_domain'] ?? $this->getConf('cf_cookie_domain'));
@@ -203,7 +226,7 @@ class helper_plugin_s3presigned extends DokuWiki_Plugin {
     }
 
     /**
-     * Build a CloudFront signer from options merged over configuration
+     * Build (or reuse from per-request cache) a CloudFront signer from options merged over configuration.
      */
     protected function cloudFrontSigner(array $opts)
     {
@@ -215,13 +238,21 @@ class helper_plugin_s3presigned extends DokuWiki_Plugin {
         // the order these misconfigurations were reported before the refactor.
         $pem = $keyPairId === '' ? '' : $this->resolvePrivateKey($opts);
 
+        if ($keyPairId !== '' && $pem !== '') {
+            $cacheKey = hash('sha256', $keyPairId . "\0" . $pem);
+            if (isset($this->cfSignerCache[$cacheKey])) {
+                return $this->cfSignerCache[$cacheKey];
+            }
+            return $this->cfSignerCache[$cacheKey] = new CloudFrontSigner($keyPairId, $pem);
+        }
+
         return new CloudFrontSigner($keyPairId, $pem);
     }
 
     /**
      * Read the RSA private key, preferring a file over a pasted PEM
      *
-     * @throws RuntimeException if a configured file is missing or no key is set
+     * @throws RuntimeException if a configured file is missing, unreadable, or no key is set
      */
     protected function resolvePrivateKey(array $opts)
     {
@@ -230,7 +261,11 @@ class helper_plugin_s3presigned extends DokuWiki_Plugin {
             if (!file_exists($keyFile)) {
                 throw new RuntimeException('CloudFront private key file not found: ' . $keyFile);
             }
-            return (string)file_get_contents($keyFile);
+            $pem = @file_get_contents($keyFile);
+            if ($pem === false) {
+                throw new RuntimeException('Failed to read CloudFront private key file');
+            }
+            return $pem;
         }
 
         $pem = (string)($opts['private_key'] ?? $this->getConf('cf_private_key_pem'));
@@ -243,6 +278,103 @@ class helper_plugin_s3presigned extends DokuWiki_Plugin {
     }
 
     /**
+     * Enforce the optional admin-configured S3 bucket/prefix allowlist.
+     *
+     * @throws RuntimeException when the allowlist is configured and the target is not permitted
+     */
+    protected function assertS3Allowed(string $bucket, string $objectKey): void
+    {
+        $this->assertTargetAllowed($bucket, $objectKey, 'allowed_s3_buckets', 'S3', false);
+    }
+
+    /**
+     * Enforce the optional admin-configured CloudFront domain/prefix allowlist.
+     *
+     * @throws RuntimeException when the allowlist is configured and the target is not permitted
+     */
+    protected function assertCloudFrontAllowed(string $domain, string $path): void
+    {
+        $this->assertTargetAllowed($domain, $path, 'allowed_cf_domains', 'CloudFront', true);
+    }
+
+    /**
+     * Match a host + path target against a comma-separated host or host/prefix allowlist.
+     */
+    protected function assertTargetAllowed(
+        string $host,
+        string $path,
+        string $confKey,
+        string $label,
+        bool $caseInsensitiveHost
+    ): void {
+        $raw = trim((string)$this->getConf($confKey));
+        if ($raw === '') {
+            return;
+        }
+
+        $normalizedPath = ltrim($path, '/');
+        $decodedPath = rawurldecode($normalizedPath);
+        if (
+            preg_match('#(?:^|[/\\\\])\.\.(?:[/\\\\*?]|$)#', $normalizedPath) === 1
+            || preg_match('#(?:^|[/\\\\])\.\.(?:[/\\\\*?]|$)#', $decodedPath) === 1
+        ) {
+            throw new RuntimeException($label . ' path traversal is not allowed');
+        }
+
+        $compareHost = $caseInsensitiveHost ? strtolower($host) : $host;
+        $entries = array_filter(array_map('trim', explode(',', $raw)), 'strlen');
+        foreach ($entries as $entry) {
+            $slashPos = strpos($entry, '/');
+            if ($slashPos === false) {
+                $entryHost = $caseInsensitiveHost ? strtolower($entry) : $entry;
+                if ($compareHost === $entryHost) {
+                    return;
+                }
+                continue;
+            }
+
+            $entryHost = substr($entry, 0, $slashPos);
+            $entryHost = $caseInsensitiveHost ? strtolower($entryHost) : $entryHost;
+            if ($compareHost !== $entryHost) {
+                continue;
+            }
+
+            $prefix = trim(substr($entry, $slashPos + 1), '/');
+            if ($prefix === '') {
+                return;
+            }
+            if ($normalizedPath === $prefix || str_starts_with($normalizedPath, $prefix . '/')) {
+                return;
+            }
+        }
+
+        throw new RuntimeException($label . ' target is not in the configured allowlist');
+    }
+
+    /**
+     * Resolve and validate the SameSite cookie attribute (defaults to cf_cookie_samesite / 'Lax').
+     *
+     * @throws RuntimeException
+     */
+    protected function resolveSameSite(array $opts): string
+    {
+        if (array_key_exists('samesite', $opts)) {
+            $sameSite = (string)$opts['samesite'];
+        } else {
+            $configured = (string)$this->getConf('cf_cookie_samesite');
+            $sameSite = $configured !== '' ? $configured : 'Lax';
+        }
+
+        if (!in_array($sameSite, self::ALLOWED_SAMESITE, true)) {
+            throw new RuntimeException(
+                'Option "samesite" must be one of: ' . implode(', ', self::ALLOWED_SAMESITE)
+            );
+        }
+
+        return $sameSite;
+    }
+
+    /**
      * Resolve the lifetime in seconds, falling back to config then to one hour.
      *
      * Strict on an explicitly supplied option (a caller's mistake must fail at
@@ -250,23 +382,32 @@ class helper_plugin_s3presigned extends DokuWiki_Plugin {
      * fallback (a site that has cleared the setting should still get a sane
      * default).
      *
-     * @throws RuntimeException if an explicitly supplied expires is not a
-     *                          positive integer
+     * @throws RuntimeException if an explicitly supplied expires is not a valid integer in range
      */
-    protected function resolveExpires(array $opts, $confKey)
+    protected function resolveExpires(array $opts, $confKey, int $maxExpires = self::MAX_S3_EXPIRES)
     {
         if (array_key_exists('expires', $opts)) {
+            if (is_bool($opts['expires'])) {
+                throw new RuntimeException(
+                    'Option "expires" must be an integer between 1 and ' . $maxExpires . ' seconds'
+                );
+            }
             $expires = filter_var($opts['expires'], FILTER_VALIDATE_INT);
-            if ($expires === false || $expires <= 0) {
-                throw new RuntimeException('Option "expires" must be a positive number of seconds');
+            if ($expires === false || $expires <= 0 || $expires > $maxExpires) {
+                throw new RuntimeException(
+                    'Option "expires" must be an integer between 1 and ' . $maxExpires . ' seconds'
+                );
             }
 
             return $expires;
         }
 
         $expires = (int)$this->getConf($confKey);
+        if ($expires <= 0) {
+            return min(self::DEFAULT_EXPIRES, $maxExpires);
+        }
 
-        return $expires > 0 ? $expires : self::DEFAULT_EXPIRES;
+        return min($expires, $maxExpires);
     }
 
     /**
@@ -433,7 +574,7 @@ class helper_plugin_s3presigned extends DokuWiki_Plugin {
      * Render a download link
      */
     public function renderLink($renderer, $url, $title) {
-        $renderer->doc .= '<a href="' . hsc($url) . '" class="s3-download" target="_blank">';
+        $renderer->doc .= '<a href="' . hsc($url) . '" class="s3-download" target="_blank" rel="noopener noreferrer">';
         $renderer->doc .= hsc($title);
         $renderer->doc .= '</a>';
     }
@@ -454,7 +595,8 @@ class helper_plugin_s3presigned extends DokuWiki_Plugin {
         $imgAttrs = array(
             'src' => $url,
             'alt' => $alt,
-            'class' => $imgClass
+            'class' => $imgClass,
+            'loading' => 'lazy',
         );
 
         if ($params['width']) {
@@ -464,17 +606,58 @@ class helper_plugin_s3presigned extends DokuWiki_Plugin {
             $imgAttrs['height'] = $params['height'];
         }
 
-        $attrStr = '';
-        foreach ($imgAttrs as $key => $value) {
-            $attrStr .= ' ' . $key . '="' . hsc($value) . '"';
-        }
-
-        $img = '<img' . $attrStr . ' loading="lazy" />';
+        $img = '<img ' . buildAttributes($imgAttrs) . ' />';
 
         if ($params['nolink']) {
             $renderer->doc .= $img;
         } else {
-            $renderer->doc .= '<a href="' . hsc($url) . '" class="media" target="_blank">' . $img . '</a>';
+            $renderer->doc .= '<a href="' . hsc($url) . '" class="media" target="_blank" rel="noopener noreferrer">'
+                . $img . '</a>';
         }
+    }
+
+    /**
+     * Log full signing/configuration error details to DokuWiki's native Logger
+     * and return a safe message for inline wiki HTML (never exposing filesystem
+     * paths or raw OpenSSL error strings).
+     */
+    public function formatSyntaxError(\Throwable $e): string
+    {
+        $raw = $e->getMessage();
+        Logger::error('s3presigned: ' . $raw);
+
+        $safeExact = [
+            'AWS credentials not configured',
+            'Invalid AWS region',
+            'Invalid AWS access key',
+            'Invalid S3 bucket name',
+            'Invalid S3 object key',
+            'S3 target is not in the configured allowlist',
+            'S3 path traversal is not allowed',
+            'OpenSSL extension is required for CloudFront signed URLs',
+            'CloudFront Key Pair ID not configured',
+            'Invalid CloudFront Key Pair ID',
+            'CloudFront private key not configured (set file path or paste PEM)',
+            'Invalid CloudFront domain',
+            'Invalid CloudFront path',
+            'CloudFront target is not in the configured allowlist',
+            'CloudFront path traversal is not allowed',
+        ];
+        if (in_array($raw, $safeExact, true)) {
+            return $raw;
+        }
+        if (
+            str_starts_with($raw, 'CloudFront private key file not found:')
+            || str_starts_with($raw, 'Failed to read CloudFront private key file')
+        ) {
+            return 'CloudFront private key file is not available';
+        }
+        if (str_starts_with($raw, 'Invalid RSA private key:')) {
+            return 'CloudFront private key configuration is invalid';
+        }
+        if (str_starts_with($raw, 'RSA signing failed:')) {
+            return 'CloudFront signing failed';
+        }
+        return 'Unable to generate signed URL';
     }
 }

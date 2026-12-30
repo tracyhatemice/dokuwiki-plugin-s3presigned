@@ -205,7 +205,7 @@ class HelperApiTest extends DokuWikiTest
         $this->assertSame('/', $signed['options']['path']);
         $this->assertTrue($signed['options']['secure']);
         $this->assertTrue($signed['options']['httponly']);
-        $this->assertSame('None', $signed['options']['samesite']);
+        $this->assertSame('Lax', $signed['options']['samesite']);
     }
 
     public function testCookieExpiryReflectsTheRequestedDuration()
@@ -305,6 +305,9 @@ class HelperApiTest extends DokuWikiTest
             'zero' => [0],
             'negative' => [-1],
             'non-numeric string' => ['abc'],
+            'boolean true' => [true],
+            'boolean false' => [false],
+            'exceeds S3 7-day cap' => [604801],
         ];
     }
 
@@ -358,5 +361,136 @@ class HelperApiTest extends DokuWikiTest
             $this->assertIsArray($method['params'], $method['name']);
             $this->assertIsArray($method['return'], $method['name']);
         }
+    }
+
+    public function testInvalidSameSiteThrows()
+    {
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('samesite');
+
+        $this->helper()->getCloudFrontCookies('cdn.example.com', 'videos/*', ['samesite' => 'Invalid']);
+    }
+
+    public function testCloudFrontExpiresAboveMaxCapThrows()
+    {
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('expires');
+
+        $this->helper()->signCloudFrontUrl('cdn.example.com', 'a.mp4', ['expires' => 31536001]);
+    }
+
+    public function testAllowedS3BucketsEnforcesBucketAndPrefixBoundaries()
+    {
+        global $conf;
+        $conf['plugin']['s3presigned']['allowed_s3_buckets'] = 'my-bucket/docs/,public-bucket';
+
+        $helper = $this->helper();
+        $this->assertStringContainsString(
+            'my-bucket.s3.us-east-1.amazonaws.com/docs/report.pdf',
+            $helper->signS3Url('my-bucket', 'docs/report.pdf')
+        );
+        $this->assertStringContainsString(
+            'public-bucket.s3.us-east-1.amazonaws.com/any/file.txt',
+            $helper->signS3Url('public-bucket', 'any/file.txt')
+        );
+
+        foreach ([
+            ['my-bucket', 'docs_private/secret.pdf'],
+            ['my-bucket', 'other/file.pdf'],
+            ['evil-bucket', 'docs/report.pdf'],
+            ['my-bucket', 'docs/../secret.pdf'],
+        ] as [$bucket, $key]) {
+            $threw = false;
+            try {
+                $helper->signS3Url($bucket, $key);
+            } catch (RuntimeException $e) {
+                $threw = true;
+            }
+            $this->assertTrue($threw, "Expected allowlist denial for {$bucket}/{$key}");
+        }
+    }
+
+    public function testAllowedCloudFrontDomainsEnforcesDomainAndPrefixBoundaries()
+    {
+        global $conf;
+        $conf['plugin']['s3presigned']['allowed_cf_domains'] = 'cdn.example.com/videos/,assets.example.com';
+
+        $helper = $this->helper();
+        $this->assertStringContainsString(
+            'https://cdn.example.com/videos/a.mp4?',
+            $helper->signCloudFrontUrl('cdn.example.com', 'videos/a.mp4')
+        );
+        $this->assertStringContainsString(
+            'https://assets.example.com/logo.png?',
+            $helper->signCloudFrontUrl('assets.example.com', 'logo.png')
+        );
+        $cookies = $helper->getCloudFrontCookies('cdn.example.com', 'videos/*');
+        $this->assertArrayHasKey('CloudFront-Policy', $cookies['cookies']);
+
+        foreach ([
+            ['cdn.example.com', 'videos_private/a.mp4'],
+            ['cdn.example.com', 'docs/a.pdf'],
+            ['other.example.com', 'videos/a.mp4'],
+            ['cdn.example.com', 'videos/../secret.mp4'],
+            ['cdn.example.com', 'videos/%2e%2e/secret/*'],
+            ['cdn.example.com', 'videos/..%2fsecret/*'],
+            ['cdn.example.com', 'videos/..\\secret/*'],
+            ['cdn.example.com', 'videos/..*'],
+        ] as [$domain, $path]) {
+            $threwUrl = false;
+            try {
+                $helper->signCloudFrontUrl($domain, $path);
+            } catch (RuntimeException $e) {
+                $threwUrl = true;
+            }
+            $this->assertTrue($threwUrl, "Expected CF URL allowlist denial for {$domain}/{$path}");
+
+            $threwCookie = false;
+            try {
+                $helper->getCloudFrontCookies($domain, $path);
+            } catch (RuntimeException $e) {
+                $threwCookie = true;
+            }
+            $this->assertTrue($threwCookie, "Expected CF cookie allowlist denial for {$domain}/{$path}");
+
+            $threwBare = false;
+            try {
+                $helper->cloudFrontUrl($domain, $path);
+            } catch (RuntimeException $e) {
+                $threwBare = true;
+            }
+            $this->assertTrue($threwBare, "Expected bare cloudFrontUrl allowlist denial for {$domain}/{$path}");
+        }
+    }
+
+    public function testCloudFrontSignerIsMemoizedAcrossCalls()
+    {
+        $helper = $this->helper();
+        $method = new \ReflectionMethod($helper, 'cloudFrontSigner');
+
+        $first = $method->invoke($helper, []);
+        $second = $method->invoke($helper, []);
+
+        $this->assertSame($first, $second, 'Repeated signing calls should reuse the parsed CloudFrontSigner');
+    }
+
+    public function testRenderLinkAndImageAddNoopenerNoreferrer()
+    {
+        $helper = $this->helper();
+        $renderer = new \stdClass();
+        $renderer->doc = '';
+        $helper->renderLink($renderer, 'https://cdn.example.com/a.pdf', 'Doc');
+        $this->assertStringContainsString('rel="noopener noreferrer"', $renderer->doc);
+
+        $imgRenderer = new \stdClass();
+        $imgRenderer->doc = '';
+        $helper->renderImage(
+            $imgRenderer,
+            'https://cdn.example.com/a.jpg',
+            'Pic',
+            'none',
+            ['width' => 100, 'height' => null, 'nolink' => false]
+        );
+        $this->assertStringContainsString('rel="noopener noreferrer"', $imgRenderer->doc);
     }
 }

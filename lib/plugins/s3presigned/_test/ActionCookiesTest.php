@@ -58,7 +58,6 @@ class ActionCookiesTest extends DokuWikiTest
     {
         $action = plugin_load('action', 's3presigned', true);
         $method = new ReflectionMethod($action, 'sendCookiesForEntries');
-        $method->setAccessible(true);
         $method->invoke($action, $entries);
     }
 
@@ -98,5 +97,98 @@ class ActionCookiesTest extends DokuWikiTest
         }
 
         $this->addToAssertionCount(1);
+    }
+
+    public function testRegistersActionHeadersSendInsteadOfTplActRender()
+    {
+        $action = plugin_load('action', 's3presigned', true);
+        $registered = [];
+        $controller = new class ($registered) extends \dokuwiki\Extension\EventHandler {
+            private $registered;
+            public function __construct(&$registered)
+            {
+                $this->registered = &$registered;
+            }
+            public function register_hook($event, $advise, $obj, $method, $param = null, $seq = 0)
+            {
+                $this->registered[] = [$event, $advise, $method];
+            }
+        };
+
+        $action->register($controller);
+
+        $this->assertSame([['ACTION_HEADERS_SEND', 'BEFORE', 'handleCookies']], $registered);
+    }
+
+    public function testShouldSendCookiesEnforcesActRevExistsHiddenAndAcl()
+    {
+        global $AUTH_ACL, $conf;
+        $conf['useacl'] = 1;
+        $conf['hidepages'] = ':secret:hidden$';
+
+        saveWikiText('public:media', '{{cf://d111abcdef8.cloudfront.net/videos/*?cookies}}', 'setup');
+        saveWikiText('private:media', '{{cf://d111abcdef8.cloudfront.net/videos/*?cookies}}', 'setup');
+        saveWikiText('secret:hidden', '{{cf://d111abcdef8.cloudfront.net/videos/*?cookies}}', 'setup');
+
+        $AUTH_ACL = [
+            "public:*\t@ALL\t1\n",
+            "private:*\t@ALL\t0\n",
+            "secret:*\t@ALL\t1\n",
+        ];
+
+        $action = plugin_load('action', 's3presigned', true);
+        $method = new ReflectionMethod($action, 'shouldSendCookies');
+
+        $this->assertTrue($method->invoke($action, 'public:media', 'show', ''));
+        $this->assertFalse($method->invoke($action, 'public:media', 'edit', ''));
+        $this->assertFalse($method->invoke($action, 'public:media', 'denied', ''));
+        $this->assertFalse($method->invoke($action, 'public:media', 'show', 12345));
+        $this->assertFalse($method->invoke($action, 'public:nonexistent', 'show', ''));
+        $this->assertFalse($method->invoke($action, 'private:media', 'show', ''));
+        $this->assertFalse($method->invoke($action, 'secret:hidden', 'show', ''));
+    }
+
+    public function testSendCookiesForEntriesScopesMultiPathSameDomainAndCatchesThrowable()
+    {
+        $calls = [];
+        $fakeHelper = new class ($calls) extends \helper_plugin_s3presigned {
+            private $calls;
+            public function __construct(&$calls)
+            {
+                $this->calls = &$calls;
+            }
+            public function sendCloudFrontCookies($domain, $resource, array $opts = [])
+            {
+                $this->calls[] = ['domain' => $domain, 'resource' => $resource, 'opts' => $opts];
+                if ($resource === 'bad/*') {
+                    throw new \ValueError('simulated php 8 setcookie ValueError');
+                }
+                return true;
+            }
+        };
+
+        $action = new class ($fakeHelper) extends \action_plugin_s3presigned {
+            private $fakeHelper;
+            public function __construct($fakeHelper)
+            {
+                $this->fakeHelper = $fakeHelper;
+            }
+            public function loadHelper($name, $msg = true)
+            {
+                return $this->fakeHelper;
+            }
+        };
+
+        $method = new ReflectionMethod($action, 'sendCookiesForEntries');
+        $method->invoke($action, [
+            ['domain' => 'cdn.example.com', 'path' => 'my videos/*'],
+            ['domain' => 'cdn.example.com', 'path' => 'bad/*'],
+            ['domain' => 'cdn.example.com', 'path' => 'docs/manual.pdf'],
+            ['domain' => 'cdn.example.com', 'path' => 'my videos/*'], // exact duplicate
+        ]);
+
+        $this->assertCount(3, $calls, 'distinct paths on same domain are all processed even after ValueError');
+        $this->assertSame('/my%20videos/', $calls[0]['opts']['cookie_path'] ?? null);
+        $this->assertSame('/docs/', $calls[2]['opts']['cookie_path'] ?? null);
     }
 }

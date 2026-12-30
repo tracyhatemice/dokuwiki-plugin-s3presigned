@@ -201,4 +201,51 @@ class RenderRegressionTest extends DokuWikiTest
 
         $this->assertFalse($info['cache'], 'signed URLs expire, so the page must not be cached');
     }
+
+    public function testPagesWithCloudFrontCookiesRemainCacheable()
+    {
+        p_render('xhtml', p_get_instructions('{{cf://d111abcdef8.cloudfront.net/videos/intro.mp4?cookies}}'), $info);
+
+        $this->assertNotFalse($info['cache'] ?? true, 'cookie-mode pages render static unsigned URLs and stay cacheable');
+    }
+
+    public function testCloudFrontSyntaxDoesNotLeakKeyFilePathOrOpenSslErrors()
+    {
+        global $conf, $DOKU_PLUGINS;
+
+        $conf['plugin']['s3presigned']['cf_private_key_file'] = '/etc/secret/private_cf_key.pem';
+        unset($DOKU_PLUGINS['helper']['s3presigned']);
+
+        $htmlMissing = $this->render('{{cf://d111abcdef8.cloudfront.net/images/photo.jpg}}');
+        $this->assertStringContainsString('class="s3-error"', $htmlMissing);
+        $this->assertStringNotContainsString('/etc/secret/private_cf_key.pem', $htmlMissing);
+
+        $conf['plugin']['s3presigned']['cf_private_key_file'] = '';
+        $conf['plugin']['s3presigned']['cf_private_key_pem'] = 'not-a-valid-pem';
+        unset($DOKU_PLUGINS['helper']['s3presigned']);
+
+        $htmlBadPem = $this->render('{{cf://d111abcdef8.cloudfront.net/images/photo.jpg}}');
+        $this->assertStringContainsString('class="s3-error"', $htmlBadPem);
+        $this->assertStringNotContainsString('error:', strtolower(str_replace('Error:', '', $htmlBadPem)));
+        $this->assertStringNotContainsString('PEM routines', $htmlBadPem);
+    }
+
+    public function testCloudFrontCookiesModeRejectsInvalidDomainGracefully()
+    {
+        $html = $this->render('{{cf://evil.com\\cdn.example.com/videos/a.mp4?cookies}}');
+
+        $this->assertStringContainsString('class="s3-error"', $html);
+        $this->assertStringNotContainsString('evil.com', $html);
+    }
+
+    public function testCloudFrontCookiesModeEnforcesAllowedDomains()
+    {
+        global $conf, $DOKU_PLUGINS;
+        $conf['plugin']['s3presigned']['allowed_cf_domains'] = 'cdn.example.com/videos/';
+        unset($DOKU_PLUGINS['helper']['s3presigned']);
+
+        $html = $this->render('{{cf://evil.example.com/tracker.png?cookies}}');
+        $this->assertStringContainsString('class="s3-error"', $html);
+        $this->assertStringNotContainsString('evil.example.com', $html);
+    }
 }

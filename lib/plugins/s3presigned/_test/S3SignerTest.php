@@ -209,4 +209,98 @@ class S3SignerTest extends TestCase
 
         new S3Signer($region, $accessKey, $secretKey);
     }
+
+    public function provideInvalidRegions()
+    {
+        return [
+            'crlf injection' => ["us-east-1\r\nx:1"],
+            'trailing newline' => ["us-east-1\n"],
+            'uppercase' => ['US-EAST-1'],
+            'slash' => ['us-east-1/evil'],
+            'dot' => ['us.east.1'],
+        ];
+    }
+
+    /**
+     * @dataProvider provideInvalidRegions
+     */
+    public function testInvalidRegionThrows($region)
+    {
+        $this->expectException(RuntimeException::class);
+
+        new S3Signer($region, self::ACCESS_KEY, self::SECRET_KEY);
+    }
+
+    public function testAccessKeyWithControlCharsThrows()
+    {
+        $this->expectException(RuntimeException::class);
+
+        new S3Signer('us-east-1', "AKIA\r\nEVIL", self::SECRET_KEY);
+    }
+
+    public function provideInvalidBuckets()
+    {
+        return [
+            'authority hijack slash' => ['evil.com/a#'],
+            'backslash' => ['evil.com\\bucket'],
+            'crlf' => ["my-bucket\r\nx:1"],
+            'trailing newline' => ["my-bucket\n"],
+            'uppercase' => ['My-Bucket'],
+            'too short' => ['ab'],
+            'consecutive dots' => ['my..bucket'],
+            'leading hyphen' => ['-my-bucket'],
+        ];
+    }
+
+    /**
+     * @dataProvider provideInvalidBuckets
+     */
+    public function testInvalidBucketThrows($bucket)
+    {
+        $signer = new S3Signer('us-east-1', self::ACCESS_KEY, self::SECRET_KEY);
+
+        $this->expectException(RuntimeException::class);
+        $signer->presign($bucket, 'docs/a.txt', 3600, self::NOW);
+    }
+
+    public function provideInvalidObjectKeys()
+    {
+        return [
+            'empty' => [''],
+            'root slash (ListBucket)' => ['/'],
+            'multiple slashes only' => ['///'],
+            'crlf in key' => ["docs/a\r\nb.txt"],
+        ];
+    }
+
+    /**
+     * @dataProvider provideInvalidObjectKeys
+     */
+    public function testInvalidObjectKeyThrows($objectKey)
+    {
+        $signer = new S3Signer('us-east-1', self::ACCESS_KEY, self::SECRET_KEY);
+
+        $this->expectException(RuntimeException::class);
+        $signer->presign('my-bucket', $objectKey, 3600, self::NOW);
+    }
+
+    public function provideOutOfRangeExpires()
+    {
+        return [
+            'zero' => [0],
+            'negative' => [-10],
+            'exceeds 7-day SigV4 max' => [604801],
+        ];
+    }
+
+    /**
+     * @dataProvider provideOutOfRangeExpires
+     */
+    public function testOutOfRangeExpiresThrows($expires)
+    {
+        $signer = new S3Signer('us-east-1', self::ACCESS_KEY, self::SECRET_KEY);
+
+        $this->expectException(RuntimeException::class);
+        $signer->presign('my-bucket', 'docs/a.txt', $expires, self::NOW);
+    }
 }

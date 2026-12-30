@@ -59,8 +59,8 @@ class syntax_plugin_s3presigned extends DokuWiki_Syntax_Plugin {
             $url = $helper->signS3Url($data['bucket'], $data['object']);
             $filename = basename($data['object']);
             $helper->renderOutput($renderer, $url, $filename, $data['title'], $data['align'], $data['params']);
-        } catch (Exception $e) {
-            $renderer->doc .= '<span class="s3-error">Error: ' . hsc($e->getMessage()) . '</span>';
+        } catch (\Throwable $e) {
+            $renderer->doc .= '<span class="s3-error">Error: ' . hsc($helper->formatSyntaxError($e)) . '</span>';
         }
 
         return true;
