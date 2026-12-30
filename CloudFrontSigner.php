@@ -1,4 +1,5 @@
 <?php
+
 /**
  * DokuWiki Plugin s3presigned (CloudFront signer)
  *
@@ -89,7 +90,7 @@ class CloudFrontSigner
         $signature = $this->sign($policy);
 
         return $url
-            . (strpos($url, '?') !== false ? '&' : '?')
+            . (str_contains($url, '?') ? '&' : '?')
             . 'Expires=' . $expiresAt
             . '&Signature=' . self::urlSafeBase64($signature)
             . '&Key-Pair-Id=' . $this->keyPairId;
@@ -165,7 +166,7 @@ class CloudFrontSigner
      */
     public static function encodePath(string $path): string
     {
-        return implode('/', array_map('rawurlencode', explode('/', $path)));
+        return implode('/', array_map(rawurlencode(...), explode('/', $path)));
     }
 
     /**

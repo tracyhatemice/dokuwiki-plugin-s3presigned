@@ -1,4 +1,5 @@
 <?php
+
 /**
  * DokuWiki Plugin s3presigned (S3 signer)
  *
@@ -120,7 +121,7 @@ class S3Signer
      */
     public static function encodePath(string $path): string
     {
-        return implode('/', array_map('rawurlencode', explode('/', $path)));
+        return implode('/', array_map(rawurlencode(...), explode('/', $path)));
     }
 
     /**
