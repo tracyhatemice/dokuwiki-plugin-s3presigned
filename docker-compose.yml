@@ -27,6 +27,9 @@ services:
     # entrypoint (not command) so `docker compose run --rm test --filter X`
     # appends to phpunit instead of replacing it
     entrypoint:
+      - php
+      - -d
+      - display_errors=stderr
       - vendor/bin/phpunit
       - --do-not-cache-result
       - --stderr
