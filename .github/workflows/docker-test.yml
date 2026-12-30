@@ -13,9 +13,6 @@ jobs:
     name: Docker Compose PHPUnit & Wiki Smoke
     runs-on: ubuntu-latest
 
-    env:
-      DOKUWIKI_PATH: ${{ runner.temp }}/dokuwiki
-
     steps:
       - name: Checkout s3presigned plugin
         uses: actions/checkout@v5
@@ -29,7 +26,10 @@ jobs:
           fetch-depth: 1
 
       - name: Move DokuWiki checkout outside plugin tree
-        run: mv _dokuwiki_checkout "$DOKUWIKI_PATH"
+        run: |
+          DOKUWIKI_PATH="${{ runner.temp }}/dokuwiki"
+          mv _dokuwiki_checkout "$DOKUWIKI_PATH"
+          echo "DOKUWIKI_PATH=$DOKUWIKI_PATH" >> "$GITHUB_ENV"
 
       - name: Install DokuWiki test dependencies
         run: |
